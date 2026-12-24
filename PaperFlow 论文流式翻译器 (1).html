@@ -1,0 +1,1795 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="antialiased">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PaperFlow" />
+  <meta name="theme-color" content="#0b1120" id="theme-color-meta" />
+  <title>PaperFlow · 论文流式翻译器（公式保护版）</title>
+
+  <!-- 防闪烁主题初始化脚本（在首次渲染前执行） -->
+  <script>
+    (function () {
+      try {
+        const saved = localStorage.getItem('paperflow_theme');
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const isDark = saved ? saved === 'dark' : prefersDark;
+        if (isDark) {
+          document.documentElement.classList.add('dark');
+          document.getElementById('theme-color-meta')?.setAttribute('content', '#0b1120');
+        } else {
+          document.documentElement.classList.remove('dark');
+          document.getElementById('theme-color-meta')?.setAttribute('content', '#fafaf9');
+        }
+      } catch (e) {}
+    })();
+  </script>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '"PingFang SC"', '"Noto Sans SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- PDF.js 3.11.174 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- jsPDF 2.5.1 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <style>
+    /* 低饱和极光环境背景 */
+    .aurora-bg {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      overflow: hidden;
+      background-color: #fafaf9;
+      transition: background-color 0.3s ease;
+    }
+    .dark .aurora-bg {
+      background-color: #0b1120;
+    }
+    .aurora-blob {
+      position: absolute;
+      border-radius: 9999px;
+      filter: blur(84px);
+      opacity: 0.36;
+      transform: translateZ(0);
+    }
+    .dark .aurora-blob {
+      opacity: 0.22;
+    }
+    .blob-1 {
+      width: 65vw;
+      height: 65vw;
+      max-width: 480px;
+      max-height: 480px;
+      top: -12%;
+      left: -15%;
+      background: radial-gradient(circle, rgba(45, 212, 191, 0.5), rgba(99, 102, 241, 0.24), transparent 70%);
+    }
+    .blob-2 {
+      width: 60vw;
+      height: 60vw;
+      max-width: 440px;
+      max-height: 440px;
+      top: 18%;
+      right: -18%;
+      background: radial-gradient(circle, rgba(139, 92, 246, 0.42), rgba(56, 189, 248, 0.2), transparent 70%);
+    }
+    .blob-3 {
+      width: 55vw;
+      height: 55vw;
+      max-width: 400px;
+      max-height: 400px;
+      bottom: -10%;
+      left: 20%;
+      background: radial-gradient(circle, rgba(99, 102, 241, 0.32), rgba(45, 212, 191, 0.18), transparent 70%);
+    }
+
+    /* 玻璃拟态卡片 */
+    .glass-panel {
+      background: rgba(255, 255, 255, 0.8);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .dark .glass-panel {
+      background: rgba(15, 23, 42, 0.74);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+
+    /* 独立公式块卡片样式 */
+    .formula-card {
+      background: linear-gradient(135deg, rgba(240, 253, 250, 0.82), rgba(238, 242, 255, 0.82));
+      border: 1px solid rgba(99, 102, 241, 0.24);
+    }
+    .dark .formula-card {
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.88), rgba(30, 27, 75, 0.55));
+      border: 1px solid rgba(129, 140, 248, 0.25);
+    }
+
+    /* 行内公式保护徽章 */
+    .math-pill {
+      display: inline;
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      padding: 0.1em 0.38em;
+      margin: 0 0.12em;
+      border-radius: 0.42rem;
+      background: rgba(99, 102, 241, 0.1);
+      color: #4338ca;
+      border: 1px solid rgba(99, 102, 241, 0.18);
+      word-break: break-word;
+    }
+    .dark .math-pill {
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.22);
+    }
+
+    /* 流式输出极光光标 */
+    @keyframes aurora-cursor {
+      0%, 100% { opacity: 1; box-shadow: 0 0 8px rgba(45, 212, 191, 0.75); }
+      50% { opacity: 0.25; box-shadow: 0 0 2px rgba(139, 92, 246, 0.35); }
+    }
+    .streaming-cursor {
+      display: inline-block;
+      width: 2.5px;
+      height: 1.05em;
+      margin-left: 3px;
+      vertical-align: -0.15em;
+      border-radius: 2px;
+      background: linear-gradient(180deg, #2dd4bf, #6366f1, #a78bfa);
+      animation: aurora-cursor 0.9s ease-in-out infinite;
+    }
+
+    /* 尊重系统减弱动态效果 */
+    @media (prefers-reduced-motion: reduce) {
+      .streaming-cursor { animation: none; opacity: 0.85; }
+      * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .safe-top { padding-top: env(safe-area-inset-top, 0px); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+    /* 打印/存PDF 精排模式样式 */
+    @media print {
+      body { background: #ffffff !important; color: #0f172a !important; }
+      .no-print, .aurora-bg, #toast-container, #settings-drawer, #export-modal { display: none !important; }
+      #print-area { display: block !important; }
+      .print-card {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 8px 0 !important;
+        margin-bottom: 12px !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+      }
+    }
+  </style>
+</head>
+
+<body class="text-slate-800 dark:text-slate-100 min-h-screen selection:bg-indigo-500/20 selection:text-indigo-700 dark:selection:text-sky-300">
+  <!-- 极光环境光 -->
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="aurora-blob blob-1"></div>
+    <div class="aurora-blob blob-2"></div>
+    <div class="aurora-blob blob-3"></div>
+  </div>
+
+  <!-- Toast 提示容器 -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[90vw] max-w-sm pointer-events-none safe-top"></div>
+
+  <!-- ==================== 首页：导入与配置视图 ==================== -->
+  <div id="home-view" class="min-h-screen flex flex-col justify-between px-4 py-5 max-w-xl mx-auto safe-top safe-bottom">
+    <header class="flex items-center justify-between py-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-2xl bg-gradient-to-br from-teal-400 via-indigo-500 to-violet-500 flex items-center justify-center shadow-md shadow-indigo-500/20 text-white font-bold text-base">
+          P
+        </div>
+        <div>
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-base font-bold tracking-tight leading-tight">PaperFlow</h1>
+            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/20">公式保护</span>
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">手机端学术论文流式翻译器</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="home-theme-btn" type="button" aria-label="切换深浅色模式"
+          class="p-2.5 rounded-2xl glass-panel hover:bg-slate-200/50 dark:hover:bg-slate-800/70 active:scale-95 transition">
+          <svg class="w-5 h-5 hidden dark:block text-amber-300" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"/>
+          </svg>
+          <svg class="w-5 h-5 block dark:hidden text-indigo-600" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/>
+          </svg>
+        </button>
+        <button id="home-settings-btn" type="button" aria-label="打开设置"
+          class="px-3 py-2.5 rounded-2xl glass-panel hover:bg-slate-200/50 dark:hover:bg-slate-800/70 active:scale-95 transition flex items-center gap-1.5 text-xs font-medium">
+          <svg class="w-4 h-4 text-slate-600 dark:text-slate-300" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/>
+          </svg>
+          <span id="api-status-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        </button>
+      </div>
+    </header>
+
+    <main class="my-auto py-4 space-y-5">
+      <div class="text-center space-y-1.5 px-2">
+        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight bg-gradient-to-r from-slate-900 via-indigo-800 to-teal-700 dark:from-white dark:via-teal-200 dark:to-indigo-200 bg-clip-text text-transparent">
+          竖屏精读，公式零误译
+        </h2>
+        <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+          三层数学公式保护 · DeepSeek 流式对照 · 原版面矢量导出
+        </p>
+      </div>
+
+      <section class="glass-panel rounded-3xl p-4 sm:p-5 shadow-xl shadow-slate-900/5 dark:shadow-black/30 space-y-4">
+        <!-- 输入源切换 -->
+        <div class="grid grid-cols-2 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800/80" role="tablist">
+          <button id="tab-pdf" type="button" role="tab" aria-selected="true"
+            class="py-2.5 text-sm font-semibold rounded-xl transition-all bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm">
+            本地 PDF
+          </button>
+          <button id="tab-arxiv" type="button" role="tab" aria-selected="false"
+            class="py-2.5 text-sm font-medium rounded-xl transition-all text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
+            arXiv 链接 / ID
+          </button>
+        </div>
+
+        <!-- Tab 1: 本地 PDF -->
+        <div id="panel-pdf" class="space-y-3">
+          <label id="drop-zone" for="pdf-file-input"
+            class="flex flex-col items-center justify-center gap-3 p-7 rounded-2xl border-2 border-dashed border-slate-300/90 dark:border-slate-700 hover:border-teal-400 dark:hover:border-teal-400/70 bg-slate-50/60 dark:bg-slate-900/40 cursor-pointer transition-all active:scale-[0.99]">
+            <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 dark:bg-teal-400/10 flex items-center justify-center text-indigo-600 dark:text-teal-300">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m6.75 12-3-3m0 0-3 3m3-3v6m-1.5-15H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z"/>
+              </svg>
+            </div>
+            <div class="text-center">
+              <p class="text-sm font-semibold text-slate-700 dark:text-slate-200">点击选择或拖入论文 PDF</p>
+              <p class="text-xs text-slate-400 dark:text-slate-500 mt-0.5">本地浏览器解析字体与公式，不上传服务器</p>
+            </div>
+            <input id="pdf-file-input" type="file" accept="application/pdf,.pdf" class="hidden" />
+          </label>
+        </div>
+
+        <!-- Tab 2: arXiv 链接 / ID -->
+        <div id="panel-arxiv" class="hidden space-y-3">
+          <div class="space-y-2">
+            <label for="arxiv-input" class="block text-xs font-medium text-slate-500 dark:text-slate-400">
+              输入 arXiv ID 或完整链接
+            </label>
+            <div class="flex gap-2">
+              <input id="arxiv-input" type="text" placeholder="例如：1706.03762 或 arxiv.org/abs/2401.12345"
+                class="flex-1 min-w-0 px-3.5 py-3 rounded-2xl bg-white/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+              <button id="arxiv-fetch-btn" type="button"
+                class="px-4 py-3 rounded-2xl bg-gradient-to-r from-teal-500 via-indigo-500 to-violet-500 text-white text-sm font-semibold shadow-md shadow-indigo-500/20 active:scale-95 transition shrink-0">
+                获取
+              </button>
+            </div>
+          </div>
+          <div class="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-200/90 leading-relaxed">
+            <span class="font-semibold">跨域提示 (CORS)：</span>浏览器无法直接拉取 arXiv PDF。请在右上角
+            <button type="button" id="open-settings-from-arxiv" class="underline font-semibold text-indigo-600 dark:text-teal-300">设置</button>
+            中填入你的代理地址（如 Cloudflare Worker），程序将请求 <code class="font-mono">{proxy}/arxiv/{id}</code>。
+          </div>
+        </div>
+
+        <div id="parse-loading" class="hidden py-4 text-center space-y-2">
+          <div class="w-6 h-6 mx-auto border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+          <p id="parse-loading-text" class="text-xs text-slate-500 dark:text-slate-400">正在识别双栏排版与数学公式...</p>
+        </div>
+
+        <!-- 含公式示例论文一键体验 -->
+        <div class="pt-1 border-t border-slate-200/70 dark:border-slate-800">
+          <button id="demo-paper-btn" type="button"
+            class="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-teal-500/10 via-indigo-500/10 to-violet-500/10 hover:from-teal-500/15 hover:to-violet-500/15 border border-indigo-500/20 text-xs sm:text-sm font-semibold text-indigo-800 dark:text-teal-200 flex items-center justify-center gap-2 active:scale-[0.99] transition">
+            <span>✨</span>
+            <span>体验含公式示例论文（零配置测试三层保护）</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 三层保护特性卡片 -->
+      <div class="grid grid-cols-3 gap-2.5 text-center">
+        <div class="glass-panel rounded-2xl p-3">
+          <div class="text-xs font-bold text-teal-600 dark:text-teal-400">L1 字体识别</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">独立公式自动锁定</div>
+        </div>
+        <div class="glass-panel rounded-2xl p-3">
+          <div class="text-xs font-bold text-indigo-600 dark:text-indigo-400">L2 占位符锁</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">行内公式无损还原</div>
+        </div>
+        <div class="glass-panel rounded-2xl p-3">
+          <div class="text-xs font-bold text-violet-600 dark:text-violet-400">L3 原版导出</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">跳过公式保留矢量</div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="text-center text-[11px] text-slate-400 dark:text-slate-500 py-2">
+      支持添加到手机主屏幕 (PWA) · API Key 仅保存在本地浏览器
+    </footer>
+  </div>
+
+  <!-- ==================== 阅读与翻译主视图 ==================== -->
+  <div id="reader-view" class="hidden min-h-screen flex flex-col">
+    <header class="sticky top-0 z-30 glass-panel border-b border-slate-200/70 dark:border-slate-800/80 safe-top no-print">
+      <div class="max-w-2xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
+        <button id="back-home-btn" type="button" aria-label="返回导入页"
+          class="p-2 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800 active:scale-95 transition flex items-center gap-1 text-xs font-medium shrink-0">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5"/>
+          </svg>
+          <span class="hidden sm:inline">换一篇</span>
+        </button>
+
+        <!-- 视图模式切换 -->
+        <div class="flex p-0.5 rounded-xl bg-slate-200/80 dark:bg-slate-800/90 text-xs font-medium" role="group">
+          <button data-view-mode="bilingual" type="button"
+            class="view-mode-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm transition">
+            双语对照
+          </button>
+          <button data-view-mode="zh" type="button"
+            class="view-mode-btn px-2.5 py-1.5 rounded-lg text-slate-600 dark:text-slate-400 transition">
+            仅看译文
+          </button>
+          <button data-view-mode="en" type="button"
+            class="view-mode-btn px-2.5 py-1.5 rounded-lg text-slate-600 dark:text-slate-400 transition">
+            仅看原文
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="open-export-btn" type="button" aria-label="导出 PDF"
+            class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-teal-500 to-indigo-500 text-white text-xs font-semibold shadow-sm active:scale-95 transition flex items-center gap-1">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+            </svg>
+            <span>导出</span>
+          </button>
+          <button id="reader-theme-btn" type="button" aria-label="切换主题"
+            class="p-2 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800 active:scale-95 transition">
+            <svg class="w-4 h-4 hidden dark:block text-amber-300" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"/>
+            </svg>
+            <svg class="w-4 h-4 block dark:hidden text-indigo-600" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z"/>
+            </svg>
+          </button>
+          <button id="reader-settings-btn" type="button" aria-label="设置"
+            class="p-2 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800 active:scale-95 transition">
+            <svg class="w-4 h-4 text-slate-600 dark:text-slate-300" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 翻译控制条 & 实时公式保护统计 -->
+      <div class="max-w-2xl mx-auto px-3 pb-2.5 space-y-2">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <div id="paper-title-bar" class="font-semibold truncate text-slate-800 dark:text-slate-100">未命名论文</div>
+              <span id="formula-counter-badge"
+                class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+                🛡️ 已保护 0 处公式
+              </span>
+            </div>
+            <div id="progress-label" class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">准备就绪 · 0/0 段</div>
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="start-translate-btn" type="button"
+              class="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold text-xs active:scale-95 transition">
+              一键流式翻译全篇
+            </button>
+            <button id="pause-translate-btn" type="button"
+              class="hidden px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-semibold text-xs active:scale-95 transition">
+              暂停
+            </button>
+            <button id="stop-translate-btn" type="button"
+              class="hidden p-1.5 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 active:scale-95 transition" aria-label="停止翻译">
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 极光进度条 -->
+        <div class="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+          <div id="progress-bar" class="h-full w-0 rounded-full bg-gradient-to-r from-teal-400 via-indigo-500 to-violet-500 transition-all duration-300"></div>
+        </div>
+
+        <!-- 页码筛选胶囊 -->
+        <div id="page-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5"></div>
+      </div>
+    </header>
+
+    <!-- 段落双语卡片列表 -->
+    <main id="print-area" class="flex-1 max-w-2xl w-full mx-auto px-3 py-4 space-y-3.5 safe-bottom">
+      <div id="paragraphs-container" class="space-y-3.5"></div>
+    </main>
+  </div>
+
+  <!-- ==================== 移动端底部抽屉：设置 ==================== -->
+  <div id="settings-drawer" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+    <div id="settings-backdrop" class="absolute inset-0 bg-slate-950/50 backdrop-blur-sm"></div>
+    <div class="relative w-full max-w-lg glass-panel rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[88vh] overflow-y-auto safe-bottom bg-white/95 dark:bg-slate-900/95">
+      <div class="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mb-4 sm:hidden"></div>
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-bold">引擎与公式保护设置</h3>
+        <button id="close-settings-btn" type="button" class="p-1.5 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <form id="settings-form" class="space-y-4 text-sm">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">公式保护级别（推荐严格）</label>
+          <select id="cfg-formula-mode"
+            class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 text-xs">
+            <option value="strict">严格模式 (Strict) · 锁定独立公式 + 行内表达式/变量/复杂度</option>
+            <option value="standard">标准模式 (Standard) · 锁定独立公式 + LaTeX 与等式</option>
+            <option value="off">关闭保护 (Off) · 仅依赖提示词约束</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">DeepSeek API Key</label>
+          <input id="cfg-api-key" type="password" placeholder="sk-xxxxxxxxxxxxxxxx" autocomplete="off"
+            class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 font-mono text-xs" />
+          <p class="text-[11px] text-slate-400 mt-1">留空时可使用「含公式示例论文」体验流式翻译与公式保护效果。</p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">Base URL</label>
+          <input id="cfg-base-url" type="url" placeholder="https://api.deepseek.com"
+            class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 font-mono text-xs" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">翻译模型</label>
+          <select id="cfg-model"
+            class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 text-xs">
+            <option value="deepseek-chat">deepseek-chat（推荐 · 速度快、高性价比）</option>
+            <option value="deepseek-reasoner">deepseek-reasoner（深度推理 · 适合复杂推导）</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">arXiv CORS 代理地址</label>
+          <input id="cfg-arxiv-proxy" type="url" placeholder="https://your-worker.workers.dev"
+            class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 font-mono text-xs" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">保留英文的专业术语（逗号分隔）</label>
+          <textarea id="cfg-glossary" rows="2"
+            class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 text-xs"></textarea>
+        </div>
+
+        <button type="submit"
+          class="w-full py-3 rounded-2xl bg-gradient-to-r from-teal-500 via-indigo-500 to-violet-500 text-white font-semibold shadow-lg shadow-indigo-500/25 active:scale-[0.99] transition">
+          保存配置
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 导出 PDF 模态框 ==================== -->
+  <div id="export-modal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+    <div id="export-backdrop" class="absolute inset-0 bg-slate-950/55 backdrop-blur-sm"></div>
+    <div class="relative w-full max-w-lg glass-panel rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto safe-bottom bg-white/95 dark:bg-slate-900/95 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">导出译文 PDF</h3>
+        <button id="close-export-btn" type="button" class="p-1.5 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 gap-2.5">
+        <button id="export-mode-a" type="button"
+          class="text-left p-3.5 rounded-2xl border-2 border-indigo-500 bg-indigo-500/5 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-bold text-indigo-700 dark:text-teal-300">模式 A：原版面译文 PDF（推荐）</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full bg-teal-500 text-white font-semibold">100% 保留原公式与图表</span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            仅覆盖普通英文段落并回填高清中文，彻底跳过所有独立公式块与矢量图表区域。
+          </p>
+        </button>
+
+        <button id="export-mode-b" type="button"
+          class="text-left p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-indigo-400 transition">
+          <div class="text-sm font-bold">模式 B：中英对照精排阅读版</div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            调用系统打印/存为 PDF，生成适合手机和平板连续阅读的流式双语文档。
+          </p>
+        </button>
+      </div>
+
+      <div id="export-preview-box" class="space-y-2">
+        <div class="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <span>第 1 页原版面译文实时预览</span>
+          <span id="export-preview-status">正在渲染预览...</span>
+        </div>
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 p-2 flex items-center justify-center min-h-[200px] max-h-[340px] overflow-hidden">
+          <img id="export-preview-img" alt="译文页面预览" class="hidden max-h-[320px] w-auto rounded-lg shadow-md object-contain" />
+          <div id="export-preview-spinner" class="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+        </div>
+      </div>
+
+      <button id="confirm-export-btn" type="button"
+        class="w-full py-3 rounded-2xl bg-gradient-to-r from-teal-500 via-indigo-500 to-violet-500 text-white font-semibold text-sm shadow-lg shadow-indigo-500/25 active:scale-[0.99] transition">
+        生成并下载原版面 PDF
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== 核心逻辑脚本 ==================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // 1. 注入动态 PWA Web App Manifest
+      try {
+        const manifest = {
+          name: 'PaperFlow 论文流式翻译器',
+          short_name: 'PaperFlow',
+          description: '手机端学术论文双语流式翻译，三层数学公式防翻译保护与原版面 PDF 导出',
+          start_url: '.',
+          display: 'standalone',
+          background_color: '#0b1120',
+          theme_color: '#6366f1',
+          icons: [{
+            src: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2dd4bf"/><stop offset="50%" stop-color="#6366f1"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs><rect width="192" height="192" rx="44" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#fff" font-family="sans-serif" font-weight="bold" font-size="104">P</text></svg>'),
+            sizes: '192x192',
+            type: 'image/svg+xml'
+          }]
+        };
+        const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = URL.createObjectURL(blob);
+        document.head.appendChild(link);
+      } catch (e) {}
+
+      // 2. 配置 PDF.js Worker
+      if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+
+      // 3. Layer 2: 行内公式占位符保护引擎 (FormulaProtector)
+      const FormulaProtector = {
+        // 匹配各类行内数学公式、LaTeX、函数调用、等式、复杂度与带上下标变量
+        getPatterns(mode) {
+          if (mode === 'off') return [];
+          const standardPatterns = [
+            // LaTeX 块级与行内公式
+            /\$\$[\s\S]+?\$\$/g,
+            /\\\[[\s\S]+?\\\]/g,
+            /\\\([\s\S]+?\\\)/g,
+            /\$[^$\n]+?\$/g,
+            // 完整函数等式，如 Attention(Q, K, V) = softmax(QK^T / √d_k)V
+            /\b[A-Za-z_][A-Za-z0-9_]*\([^()\n]{1,40}\)\s*[=≈≠≤≥<>]\s*[^\s,;。]+(?:\([^()\n]*\)[A-Za-z0-9_^]*)?/g,
+            // 复杂度 O(n² · d) / Θ(...) / Ω(...)
+            /\b[OΘΩ]\([^()\n]{1,36}\)/g,
+            // 包含数学关系符号的表达式，如 x_i ∈ R^d, d_k = 64, α ≥ 0
+            /(?:[A-Za-zα-ωΑ-Ω][A-Za-z0-9_^{}()]*\s*[=≈≠≤≥∈∉⊂⊆→↔±×÷∑∫∏√∂∇]\s*[^\s,;。)]+(?:\s*[+\-*/·]\s*[^\s,;。)]+)*)/g
+          ];
+          if (mode === 'standard') return standardPatterns;
+
+          // strict 模式增加常见数学函数、带上下标变量与独立希腊字母符号
+          return [
+            ...standardPatterns,
+            /\b(?:softmax|argmax|argmin|exp|log|ln|sin|cos|tanh|sigmoid|ReLU|GELU|LayerNorm|sqrt)\([^()\n]{1,45}\)/g,
+            /\b[A-Za-z](?:_[A-Za-z0-9{}]+|\^[A-Za-z0-9{}]+)+(?:\/[A-Za-z0-9_^{}]+)?\b/g,
+            /[α-ωΑ-Ω∑∫∏√∂∇∞∈∉∀∃±≈≠≤≥→↔]+(?:_[A-Za-z0-9]+|\^[A-Za-z0-9]+)?/g
+          ];
+        },
+
+        mask(text, mode = 'strict') {
+          if (!text || mode === 'off') return { masked: text, formulas: [] };
+          const formulas = [];
+          let masked = text;
+          const patterns = this.getPatterns(mode);
+
+          for (const regex of patterns) {
+            masked = masked.replace(regex, (match) => {
+              // 避免重复包裹已生成的占位符
+              if (match.includes('⟪M')) return match;
+              const trimmed = match.trim();
+              if (!trimmed) return match;
+              const idx = formulas.length;
+              formulas.push(trimmed);
+              return `⟪M${idx}⟫`;
+            });
+          }
+          return { masked, formulas };
+        },
+
+        // 还原为带样式的高亮 HTML（用于阅读器渲染）
+        restoreToHTML(text, formulas, escapeFn) {
+          if (!text) return '';
+          let safe = escapeFn(text);
+          if (!formulas || !formulas.length) return safe;
+          return safe.replace(/⟪M(\d+)⟫/g, (_, idxStr) => {
+            const raw = formulas[parseInt(idxStr, 10)];
+            if (raw === undefined) return `⟪M${idxStr}⟫`;
+            return `<code class="math-pill">${escapeFn(raw)}</code>`;
+          });
+        },
+
+        // 还原为纯文本（用于复制与 PDF 导出）
+        restoreToPlain(text, formulas) {
+          if (!text || !formulas || !formulas.length) return text || '';
+          return text.replace(/⟪M(\d+)⟫/g, (_, idxStr) => {
+            const raw = formulas[parseInt(idxStr, 10)];
+            return raw !== undefined ? raw : `⟪M${idxStr}⟫`;
+          });
+        }
+      };
+
+      // 4. Layer 1: 独立数学公式块分类器（基于 PDF 字体元数据与数学符号密度）
+      const MATH_FONT_REGEX = /(CMMI|CMSY|CMEX|CMR|MSBM|MSAM|STIX|CambriaMath|Math|Symbol|Euclid|MTExtra|Courier)/i;
+      const MATH_CHAR_REGEX = /[=+\-−×÷±≈≠≤≥∑∫∏√∂∇∞∈∉∀∃→↔^_α-ωΑ-Ω·²³]/g;
+
+      function classifyBlockAsFormula(text, fontNames = []) {
+        const trimmed = (text || '').trim();
+        if (!trimmed) return false;
+
+        // 1) 行尾带有独立公式编号如 (1)、(2.3)，且包含数学等号或运算符
+        if (/\(\d+(?:\.\d+)?\)\s*$/.test(trimmed) && /[=≈≤≥∑∫∏√→∈]/.test(trimmed)) {
+          return true;
+        }
+
+        // 2) 检查字体名中数学字体的占比
+        const mathFontCount = fontNames.filter((f) => MATH_FONT_REGEX.test(f || '')).length;
+        const mathFontRatio = fontNames.length ? mathFontCount / fontNames.length : 0;
+
+        // 3) 计算数学符号密度
+        const mathChars = (trimmed.match(MATH_CHAR_REGEX) || []).length;
+        const nonSpaceLen = trimmed.replace(/\s+/g, '').length || 1;
+        const symbolDensity = mathChars / nonSpaceLen;
+
+        // 4) 统计普通英文长单词数量（避免把含公式的长散文误判为独立公式块）
+        const proseWords = (trimmed.match(/\b[a-z]{4,}\b/gi) || []).filter(
+          (w) => !/^(softmax|argmax|argmin|sqrt|where|with|for|and|log|exp|tanh|loss|norm|attn|attention)$/i.test(w)
+        );
+
+        if (mathFontRatio >= 0.6 && mathChars >= 2 && proseWords.length <= 3) return true;
+        if (symbolDensity >= 0.14 && mathChars >= 3 && proseWords.length <= 4) return true;
+        if (/^(?:[A-Za-z0-9_^{}()\s]+)\s*=\s*/.test(trimmed) && proseWords.length <= 3 && trimmed.length < 120) {
+          return true;
+        }
+
+        return false;
+      }
+
+      // 5. 应用配置与状态
+      const DEFAULT_CONFIG = {
+        apiKey: '',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        arxivProxy: '',
+        glossary: 'Transformer, Attention, LLM, KV Cache, Token, Softmax',
+        formulaMode: 'strict'
+      };
+
+      const state = {
+        config: loadConfig(),
+        pdfDoc: null,
+        paperTitle: '',
+        numPages: 0,
+        paragraphs: [], // { id, page, col, type: 'text'|'formula', text, maskedText, formulas: [], zh, status, box, fontSize, isTitle }
+        viewMode: 'bilingual',
+        activePageFilter: 'all',
+        isDemoPaper: false,
+        translating: false,
+        paused: false,
+        abortControllers: new Map(),
+        exportMode: 'A'
+      };
+
+      // 含公式示例论文的模拟流式译文（使用占位符精确验证 Layer 2 还原能力）
+      const DEMO_TRANSLATIONS_BY_PREFIX = [
+        { match: /^Attention Is All You Need/i, zh: 'Attention Is All You Need（含公式保护示例）' },
+        { match: /^Ashish Vaswani/i, zh: 'Ashish Vaswani, Noam Shazeer, Niki Parmar — Google Brain' },
+        {
+          match: /^Abstract:/i,
+          zh: '摘要：我们提出了完全基于注意力机制的 Transformer 架构。对于输入序列 ⟪M0⟫，每一层的自注意力计算复杂度为 ⟪M1⟫，在保持全局依赖建模能力的同时显著提升了并行计算效率。'
+        },
+        { match: /^1\.\s*Scaled Dot-Product/i, zh: '1. 缩放点积注意力' },
+        {
+          match: /^We compute the attention/i,
+          zh: '我们通过公式 ⟪M0⟫ 计算注意力输出，其中查询向量维度为 ⟪M1⟫，缩放因子 ⟪M2⟫ 可有效防止点积数值过大导致 Softmax 梯度消失。'
+        },
+        { match: /^2\.\s*Optimization Objective/i, zh: '2. 优化目标与收敛性' },
+        {
+          match: /^During training/i,
+          zh: '在训练阶段，我们最小化交叉熵损失 ⟪M0⟫，其中学习率满足 ⟪M1⟫ 并在预热步数后按比例衰减，从而保证大语言模型稳定收敛。'
+        }
+      ];
+
+      // 6. DOM 引用
+      const $ = (id) => document.getElementById(id);
+      const els = {
+        homeView: $('home-view'),
+        readerView: $('reader-view'),
+        tabPdf: $('tab-pdf'),
+        tabArxiv: $('tab-arxiv'),
+        panelPdf: $('panel-pdf'),
+        panelArxiv: $('panel-arxiv'),
+        dropZone: $('drop-zone'),
+        pdfFileInput: $('pdf-file-input'),
+        arxivInput: $('arxiv-input'),
+        arxivFetchBtn: $('arxiv-fetch-btn'),
+        demoPaperBtn: $('demo-paper-btn'),
+        parseLoading: $('parse-loading'),
+        parseLoadingText: $('parse-loading-text'),
+        apiStatusDot: $('api-status-dot'),
+        paperTitleBar: $('paper-title-bar'),
+        formulaCounterBadge: $('formula-counter-badge'),
+        progressLabel: $('progress-label'),
+        progressBar: $('progress-bar'),
+        startTranslateBtn: $('start-translate-btn'),
+        pauseTranslateBtn: $('pause-translate-btn'),
+        stopTranslateBtn: $('stop-translate-btn'),
+        pagePills: $('page-pills'),
+        paragraphsContainer: $('paragraphs-container'),
+        settingsDrawer: $('settings-drawer'),
+        settingsForm: $('settings-form'),
+        cfgFormulaMode: $('cfg-formula-mode'),
+        cfgApiKey: $('cfg-api-key'),
+        cfgBaseUrl: $('cfg-base-url'),
+        cfgModel: $('cfg-model'),
+        cfgArxivProxy: $('cfg-arxiv-proxy'),
+        cfgGlossary: $('cfg-glossary'),
+        exportModal: $('export-modal'),
+        exportModeA: $('export-mode-a'),
+        exportModeB: $('export-mode-b'),
+        exportPreviewBox: $('export-preview-box'),
+        exportPreviewImg: $('export-preview-img'),
+        exportPreviewSpinner: $('export-preview-spinner'),
+        exportPreviewStatus: $('export-preview-status'),
+        confirmExportBtn: $('confirm-export-btn')
+      };
+
+      // 7. 工具函数
+      function loadConfig() {
+        try {
+          const raw = localStorage.getItem('paperflow_config_v2');
+          return raw ? { ...DEFAULT_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_CONFIG };
+        } catch {
+          return { ...DEFAULT_CONFIG };
+        }
+      }
+
+      function saveConfig(cfg) {
+        state.config = { ...DEFAULT_CONFIG, ...cfg };
+        try {
+          localStorage.setItem('paperflow_config_v2', JSON.stringify(state.config));
+        } catch (e) {}
+        updateApiStatusDot();
+        // 重新计算所有段落的行内公式掩码
+        recomputeInlineMasks();
+      }
+
+      function updateApiStatusDot() {
+        els.apiStatusDot.className = state.config.apiKey && state.config.apiKey.trim()
+          ? 'w-2 h-2 rounded-full bg-emerald-400'
+          : 'w-2 h-2 rounded-full bg-amber-400';
+      }
+
+      function showToast(msg, type = 'info') {
+        const colors = {
+          info: 'bg-slate-900/90 dark:bg-slate-100/95 text-white dark:text-slate-900',
+          success: 'bg-teal-600/95 text-white',
+          error: 'bg-rose-600/95 text-white'
+        };
+        const toast = document.createElement('div');
+        toast.className = `pointer-events-auto px-4 py-2.5 rounded-2xl text-xs font-medium shadow-lg backdrop-blur-md text-center transition-all duration-300 opacity-0 -translate-y-2 ${colors[type] || colors.info}`;
+        toast.textContent = msg;
+        $('toast-container').appendChild(toast);
+        requestAnimationFrame(() => toast.classList.remove('opacity-0', '-translate-y-2'));
+        setTimeout(() => {
+          toast.classList.add('opacity-0', '-translate-y-2');
+          setTimeout(() => toast.remove(), 300);
+        }, 2800);
+      }
+
+      function copyToClipboard(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('已复制到剪贴板', 'success');
+        } catch {
+          showToast('复制失败，请手动长按选择', 'error');
+        }
+        ta.remove();
+      }
+
+      function toggleTheme() {
+        const isDark = document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem('paperflow_theme', isDark ? 'dark' : 'light'); } catch (e) {}
+        document.getElementById('theme-color-meta')?.setAttribute('content', isDark ? '#0b1120' : '#fafaf9');
+      }
+
+      function escapeHTML(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function recomputeInlineMasks() {
+        for (const p of state.paragraphs) {
+          if (p.type === 'text') {
+            const { masked, formulas } = FormulaProtector.mask(p.text, state.config.formulaMode);
+            p.maskedText = masked;
+            p.formulas = formulas;
+          } else {
+            p.maskedText = p.text;
+            p.formulas = [];
+          }
+        }
+        updateFormulaCounter();
+      }
+
+      function updateFormulaCounter() {
+        let totalProtected = 0;
+        for (const p of state.paragraphs) {
+          if (p.type === 'formula') totalProtected += 1;
+          else if (p.formulas) totalProtected += p.formulas.length;
+        }
+        els.formulaCounterBadge.textContent = `🛡️ 已保护 ${totalProtected} 处公式`;
+      }
+
+      // 8. 生成含行内公式、独立编号公式与矢量图表的示例双栏 PDF
+      async function generateDemoPdfBytes() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+
+        // 标题与作者
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(16.5);
+        doc.text('Attention Is All You Need (Formula Demo)', 297.6, 52, { align: 'center' });
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.setTextColor(90);
+        doc.text('Ashish Vaswani, Noam Shazeer, Niki Parmar — Google Brain', 297.6, 70, { align: 'center' });
+        doc.setTextColor(20);
+
+        // 摘要（含行内公式 x_i in R^d 和 O(n^2 * d)）
+        doc.setFontSize(10);
+        const abstractText = 'Abstract: We propose the Transformer architecture based solely on attention mechanisms. For input sequence x_i = R^d, each self-attention layer has complexity O(n^2 * d), enabling massive parallelization while capturing global dependencies.';
+        doc.text(doc.splitTextToSize(abstractText, 495), 50, 98, { lineHeightFactor: 1.38 });
+
+        // 左栏：段落 + 独立公式 (1)
+        let leftY = 176;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11.5);
+        doc.text('1. Scaled Dot-Product Attention', 50, leftY);
+        leftY += 20;
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        const p1 = 'We compute the attention output using Attention(Q, K, V) = softmax(QK^T / sqrt(d_k))V where the query dimension is d_k = 64 and the scaling factor sqrt(d_k) prevents vanishing gradients in softmax.';
+        const p1Lines = doc.splitTextToSize(p1, 232);
+        doc.text(p1Lines, 50, leftY, { lineHeightFactor: 1.38 });
+        leftY += p1Lines.length * 14 + 18;
+
+        // 独立公式块 (1) — 使用 Courier 模拟数学等宽字体，Layer 1 会自动识别锁定
+        doc.setFont('courier', 'bold');
+        doc.setFontSize(10);
+        doc.text('Attention(Q,K,V) = softmax(QK^T / sqrt(d_k))V   (1)', 50, leftY);
+        leftY += 28;
+
+        // 右栏：段落 + 独立公式 (2) + 矢量架构图
+        let rightY = 176;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11.5);
+        doc.text('2. Optimization Objective', 310, rightY);
+        rightY += 20;
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        const p2 = 'During training, we minimize the cross-entropy loss L_CE = -log(p_y) where the learning rate satisfies lr <= 0.001 and decays proportionally after warmup steps.';
+        const p2Lines = doc.splitTextToSize(p2, 232);
+        doc.text(p2Lines, 310, rightY, { lineHeightFactor: 1.38 });
+        rightY += p2Lines.length * 14 + 18;
+
+        // 独立公式块 (2)
+        doc.setFont('courier', 'bold');
+        doc.setFontSize(10);
+        doc.text('L_CE(theta) = -sum_i y_i * log(p_i) + lambda*||W||^2  (2)', 310, rightY);
+        rightY += 30;
+
+        // 绘制矢量架构图框（原版面导出时应 100% 完整保留）
+        doc.setDrawColor(99, 102, 241);
+        doc.setFillColor(238, 242, 255);
+        doc.roundedRect(310, rightY, 232, 112, 8, 8, 'FD');
+        doc.setDrawColor(79, 70, 229);
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(328, rightY + 16, 52, 22, 4, 4, 'FD');
+        doc.roundedRect(398, rightY + 16, 52, 22, 4, 4, 'FD');
+        doc.roundedRect(468, rightY + 16, 52, 22, 4, 4, 'FD');
+        doc.roundedRect(360, rightY + 64, 130, 26, 4, 4, 'FD');
+        doc.line(354, rightY + 38, 405, rightY + 64);
+        doc.line(424, rightY + 38, 424, rightY + 64);
+        doc.line(494, rightY + 38, 445, rightY + 64);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(67, 56, 202);
+        doc.text('Q', 351, rightY + 30);
+        doc.text('K', 421, rightY + 30);
+        doc.text('V', 491, rightY + 30);
+        doc.text('Scaled Dot-Product', 385, rightY + 80);
+
+        return doc.output('arraybuffer');
+      }
+
+      // 9. 智能 PDF 解析器（集成 Layer 1 字体与公式块分类 + Layer 2 行内掩码）
+      async function parsePdfBytes(arrayBuffer, title, isDemo = false) {
+        els.parseLoading.classList.remove('hidden');
+        els.parseLoadingText.textContent = '正在解析 PDF 文本、字体与数学公式...';
+
+        try {
+          const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+          state.pdfDoc = pdfDoc;
+          state.paperTitle = title || '未命名论文';
+          state.numPages = pdfDoc.numPages;
+          state.isDemoPaper = isDemo;
+          state.paragraphs = [];
+
+          let globalId = 0;
+
+          for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+            els.parseLoadingText.textContent = `正在解析第 ${pageNum} / ${pdfDoc.numPages} 页...`;
+            const page = await pdfDoc.getPage(pageNum);
+            const viewport = page.getViewport({ scale: 1.0 });
+            const pageW = viewport.width;
+            const midX = pageW * 0.5;
+            const textContent = await page.getTextContent();
+            const styles = textContent.styles || {};
+
+            const items = [];
+            for (const item of textContent.items) {
+              const str = (item.str || '').replace(/\s+/g, ' ').trim();
+              if (!str) continue;
+              const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+              const fontSize = Math.hypot(tx[2], tx[3]) || Math.abs(item.height) || 10;
+              const x = tx[4];
+              const y = tx[5] - fontSize * 0.85;
+              const w = Math.max(item.width || str.length * fontSize * 0.5, 4);
+              const h = fontSize * 1.2;
+              const fontFamily = (styles[item.fontName]?.fontFamily || '') + ' ' + (item.fontName || '');
+              items.push({ str, x, y, w, h, fontSize, fontFamily });
+            }
+
+            // 过滤图表内部的极短标注
+            const filtered = items.filter((it) => !(it.fontSize < 9 && it.str.length <= 24 && !/[=.]/.test(it.str)));
+
+            // 聚合成行
+            filtered.sort((a, b) => a.y - b.y || a.x - b.x);
+            const lines = [];
+            for (const it of filtered) {
+              let matched = null;
+              for (let i = lines.length - 1; i >= 0; i--) {
+                const ln = lines[i];
+                if (Math.abs(ln.y - it.y) <= Math.max(ln.fontSize, it.fontSize) * 0.5) {
+                  const gap = it.x - (ln.x + ln.w);
+                  if (gap >= -ln.fontSize && gap <= ln.fontSize * 3.0) {
+                    matched = ln;
+                    break;
+                  }
+                }
+              }
+              if (matched) {
+                const rightEdge = Math.max(matched.x + matched.w, it.x + it.w);
+                matched.w = rightEdge - matched.x;
+                matched.h = Math.max(matched.h, it.h);
+                matched.text += ' ' + it.str;
+                matched.fonts.push(it.fontFamily);
+              } else {
+                lines.push({
+                  x: it.x,
+                  y: it.y,
+                  w: it.w,
+                  h: it.h,
+                  fontSize: it.fontSize,
+                  text: it.str,
+                  fonts: [it.fontFamily]
+                });
+              }
+            }
+
+            // 识别通栏 / 左栏 / 右栏
+            const classifyCol = (ln) => {
+              const left = ln.x;
+              const right = ln.x + ln.w;
+              if (left < midX - 18 && right > midX + 18) return 'full';
+              if (right <= midX + 12) return 'left';
+              if (left >= midX - 12) return 'right';
+              return 'full';
+            };
+
+            lines.sort((a, b) => a.y - b.y || a.x - b.x);
+
+            const orderedSegments = [];
+            let leftBuf = [];
+            let rightBuf = [];
+            const flushCols = () => {
+              if (leftBuf.length) { orderedSegments.push({ col: 'left', lines: leftBuf }); leftBuf = []; }
+              if (rightBuf.length) { orderedSegments.push({ col: 'right', lines: rightBuf }); rightBuf = []; }
+            };
+
+            for (const ln of lines) {
+              const col = classifyCol(ln);
+              if (col === 'full') {
+                flushCols();
+                orderedSegments.push({ col: 'full', lines: [ln] });
+              } else if (col === 'left') {
+                leftBuf.push(ln);
+              } else {
+                rightBuf.push(ln);
+              }
+            }
+            flushCols();
+
+            // 合并为段落，同时防止把独立公式行误并入普通散文
+            const pageParagraphs = [];
+            for (const seg of orderedSegments) {
+              for (const ln of seg.lines) {
+                const lnIsFormula = state.config.formulaMode !== 'off' && classifyBlockAsFormula(ln.text, ln.fonts);
+                const prev = pageParagraphs[pageParagraphs.length - 1];
+                const canMerge =
+                  prev &&
+                  prev.col === seg.col &&
+                  (prev.type === 'formula') === lnIsFormula &&
+                  Math.abs(prev.fontSize - ln.fontSize) < 2.2 &&
+                  ln.y - (prev.box.y + prev.box.h) < ln.fontSize * 1.45 &&
+                  ln.y - (prev.box.y + prev.box.h) > -ln.fontSize * 0.5 &&
+                  !/^\d+\.\s+[A-Z]/.test(ln.text);
+
+                if (canMerge) {
+                  const minX = Math.min(prev.box.x, ln.x);
+                  const maxX = Math.max(prev.box.x + prev.box.w, ln.x + ln.w);
+                  const maxY = Math.max(prev.box.y + prev.box.h, ln.y + ln.h);
+                  prev.box = { x: minX, y: prev.box.y, w: maxX - minX, h: maxY - prev.box.y };
+                  prev.text = (prev.text.endsWith('-') ? prev.text.slice(0, -1) : prev.text + ' ') + ln.text;
+                  prev.fonts.push(...ln.fonts);
+                } else {
+                  pageParagraphs.push({
+                    id: globalId++,
+                    page: pageNum,
+                    col: seg.col,
+                    type: lnIsFormula ? 'formula' : 'text',
+                    text: ln.text,
+                    maskedText: ln.text,
+                    formulas: [],
+                    fonts: [...ln.fonts],
+                    zh: '',
+                    status: lnIsFormula ? 'locked' : 'idle',
+                    fontSize: ln.fontSize,
+                    isTitle: !lnIsFormula && (ln.fontSize >= 11.5 || /^\d+\.\s+/.test(ln.text)),
+                    box: { x: ln.x, y: ln.y, w: ln.w, h: ln.h }
+                  });
+                }
+              }
+            }
+
+            const cleanParas = pageParagraphs.filter((p) => !/^\d{1,3}$/.test(p.text.trim()));
+            state.paragraphs.push(...cleanParas);
+          }
+
+          if (!state.paragraphs.length) {
+            showToast('未提取到可选中文本（可能是扫描版图片 PDF）', 'error');
+            return;
+          }
+
+          // 执行 Layer 2 行内公式掩码计算
+          recomputeInlineMasks();
+          enterReaderView();
+          showToast(`解析完成：共 ${state.paragraphs.length} 块，已自动识别并保护公式`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast('PDF 解析失败：' + (err.message || '文件格式异常'), 'error');
+        } finally {
+          els.parseLoading.classList.add('hidden');
+        }
+      }
+
+      // 10. 渲染阅读视图与双语/公式卡片
+      function enterReaderView() {
+        els.homeView.classList.add('hidden');
+        els.readerView.classList.remove('hidden');
+        els.paperTitleBar.textContent = state.paperTitle;
+        state.activePageFilter = 'all';
+        renderPagePills();
+        renderParagraphs();
+        updateProgressUI();
+        updateFormulaCounter();
+      }
+
+      function renderPagePills() {
+        const html = [
+          `<button data-page="all" class="page-pill px-3 py-1 rounded-full text-xs font-medium shrink-0 transition ${state.activePageFilter === 'all' ? 'bg-indigo-500 text-white shadow-sm' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">全部 (${state.paragraphs.length})</button>`
+        ];
+        for (let p = 1; p <= state.numPages; p++) {
+          const active = String(state.activePageFilter) === String(p);
+          html.push(
+            `<button data-page="${p}" class="page-pill px-3 py-1 rounded-full text-xs font-medium shrink-0 transition ${active ? 'bg-indigo-500 text-white shadow-sm' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">P${p}</button>`
+          );
+        }
+        els.pagePills.innerHTML = html.join('');
+      }
+
+      function renderParagraphs() {
+        const list = state.activePageFilter === 'all'
+          ? state.paragraphs
+          : state.paragraphs.filter((p) => String(p.page) === String(state.activePageFilter));
+        els.paragraphsContainer.innerHTML = list.map((p) => createCardHTML(p)).join('');
+      }
+
+      function createCardHTML(p) {
+        const colTag = p.col === 'full' ? '通栏' : p.col === 'left' ? '左栏' : '右栏';
+
+        // 独立公式块卡片（Layer 1 锁定，完全跳过 API 翻译）
+        if (p.type === 'formula') {
+          return `
+            <article id="card-${p.id}" class="print-card formula-card rounded-2xl p-4 shadow-sm transition-all">
+              <div class="flex items-center justify-between gap-2 mb-2.5 no-print">
+                <div class="flex items-center gap-1.5 text-[11px]">
+                  <span class="px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-mono">P${p.page}</span>
+                  <span class="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300 font-semibold border border-teal-500/20">
+                    🔒 公式已锁定 · 不翻译
+                  </span>
+                </div>
+                <div class="flex items-center gap-1">
+                  <button data-action="toggle-lock" data-id="${p.id}" type="button" title="解锁为普通段落"
+                    class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">
+                    解锁为文本
+                  </button>
+                  <button data-action="copy" data-id="${p.id}" type="button" title="复制公式"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="font-mono text-xs sm:text-sm leading-relaxed text-indigo-950 dark:text-sky-200 overflow-x-auto py-1">
+                ${escapeHTML(p.text)}
+              </div>
+            </article>
+          `;
+        }
+
+        // 普通文本段落卡片（带 Layer 2 行内公式保护徽章）
+        const showEn = state.viewMode === 'bilingual' || state.viewMode === 'en';
+        const showZh = state.viewMode === 'bilingual' || state.viewMode === 'zh';
+        const isStreaming = p.status === 'streaming';
+        const inlineCount = p.formulas ? p.formulas.length : 0;
+        const renderedZh = p.zh
+          ? FormulaProtector.restoreToHTML(p.zh, p.formulas, escapeHTML)
+          : '<span class="text-xs text-slate-400 dark:text-slate-500 italic">等待翻译...</span>';
+
+        return `
+          <article id="card-${p.id}" class="print-card glass-panel rounded-2xl p-4 shadow-sm transition-all ${isStreaming ? 'ring-1 ring-teal-400/60 dark:ring-teal-400/40' : ''}">
+            <div class="flex items-center justify-between gap-2 mb-2 no-print">
+              <div class="flex items-center flex-wrap gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                <span class="px-1.5 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 font-mono">P${p.page}</span>
+                <span>${colTag}</span>
+                ${inlineCount > 0 ? `<span class="px-1.5 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-sky-300 font-medium">保护 ${inlineCount} 处行内公式</span>` : ''}
+                ${p.status === 'done' ? '<span class="text-teal-600 dark:text-teal-400">● 已译</span>' : ''}
+                ${p.status === 'streaming' ? '<span class="text-sky-500">● 翻译中...</span>' : ''}
+                ${p.status === 'error' ? '<span class="text-rose-500">● 失败</span>' : ''}
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button data-action="toggle-lock" data-id="${p.id}" type="button" title="手动锁定为公式（不翻译）"
+                  class="px-2 py-1 rounded-lg text-[11px] text-slate-400 hover:text-teal-600 dark:hover:text-teal-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">
+                  锁公式
+                </button>
+                <button data-action="retranslate" data-id="${p.id}" type="button" title="重新翻译"
+                  class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"/>
+                  </svg>
+                </button>
+                <button data-action="copy" data-id="${p.id}" type="button" title="复制译文"
+                  class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            ${showEn ? `
+              <div class="${p.isTitle ? 'font-semibold text-slate-700 dark:text-slate-200' : 'text-slate-500 dark:text-slate-400'} text-[13px] leading-relaxed ${showZh ? 'mb-2.5 pb-2.5 border-b border-slate-200/70 dark:border-slate-800/80' : ''}">
+                ${escapeHTML(p.text)}
+              </div>
+            ` : ''}
+
+            ${showZh ? `
+              <div id="zh-${p.id}" class="${p.isTitle ? 'font-bold text-base' : 'text-[15px]'} leading-7 text-slate-900 dark:text-slate-100">
+                ${renderedZh}${isStreaming ? '<span class="streaming-cursor"></span>' : ''}
+              </div>
+            ` : ''}
+          </article>
+        `;
+      }
+
+      function updateSingleCard(p) {
+        const el = document.getElementById(`card-${p.id}`);
+        if (el) el.outerHTML = createCardHTML(p);
+      }
+
+      function updateProgressUI() {
+        const textBlocks = state.paragraphs.filter((p) => p.type === 'text');
+        const doneCount = textBlocks.filter((p) => p.status === 'done').length;
+        const total = textBlocks.length || 1;
+        const pct = Math.round((doneCount / total) * 100);
+
+        els.progressLabel.textContent = `文本段 ${doneCount}/${textBlocks.length} 已完成 (${pct}%)`;
+        els.progressBar.style.width = `${pct}%`;
+
+        if (state.translating) {
+          els.startTranslateBtn.classList.add('hidden');
+          els.pauseTranslateBtn.classList.remove('hidden');
+          els.stopTranslateBtn.classList.remove('hidden');
+          els.pauseTranslateBtn.textContent = state.paused ? '继续' : '暂停';
+        } else {
+          els.startTranslateBtn.classList.remove('hidden');
+          els.pauseTranslateBtn.classList.add('hidden');
+          els.stopTranslateBtn.classList.add('hidden');
+          els.startTranslateBtn.textContent = doneCount > 0 && doneCount < textBlocks.length ? '继续翻译' : '一键流式翻译全篇';
+        }
+      }
+
+      // 11. Layer 3: 强约束 DeepSeek SSE 流式翻译引擎
+      async function translateParagraph(p) {
+        // Layer 1 拦截：公式块绝不调用 API
+        if (p.type === 'formula') return;
+
+        // 实时刷新 Layer 2 行内掩码
+        const { masked, formulas } = FormulaProtector.mask(p.text, state.config.formulaMode);
+        p.maskedText = masked;
+        p.formulas = formulas;
+        p.status = 'streaming';
+        p.zh = '';
+        updateSingleCard(p);
+        updateFormulaCounter();
+
+        // 若未填写 API Key，自动使用内置流式演示模式
+        if (!state.config.apiKey.trim()) {
+          let demoZh = '';
+          if (state.isDemoPaper) {
+            const found = DEMO_TRANSLATIONS_BY_PREFIX.find((item) => item.match.test(p.text));
+            if (found) demoZh = found.zh;
+          }
+          if (!demoZh) {
+            demoZh = `【演示译文 · 填入 DeepSeek API Key 即可真实翻译】${p.maskedText.slice(0, 70)}...`;
+          }
+          await simulateStream(p, demoZh);
+          return;
+        }
+
+        const controller = new AbortController();
+        state.abortControllers.set(p.id, controller);
+
+        // Layer 3 强约束 System Prompt
+        const systemPrompt = `你是一位资深人工智能与计算机科学领域的学术论文翻译专家。请将英文论文段落翻译为准确、地道、符合中文学术表达习惯的简体中文。
+
+【最高优先级不可违反规则】：
+1. 严禁翻译、解释、改写、拆分或删除任何占位符（如 ⟪M0⟫、⟪M1⟫、⟪M2⟫），必须将其原封不动地保留在中文句子的自然语法位置中。
+2. 严禁翻译任何数学公式、等式、变量名、上下标、希腊字母、数学运算符或数学函数名（如 argmax, softmax, s.t., exp, log, sqrt）。
+3. 保留以下专业术语为英文不翻译：${state.config.glossary || 'Transformer, Attention, LLM'}。
+4. 仅输出中文译文正文，不要添加任何解释、前缀或额外引号。`;
+
+        const baseUrl = (state.config.baseUrl || DEFAULT_CONFIG.baseUrl).replace(/\/+$/, '');
+        const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
+
+        try {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${state.config.apiKey.trim()}`
+            },
+            body: JSON.stringify({
+              model: state.config.model || 'deepseek-chat',
+              stream: true,
+              temperature: 0.25,
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: p.maskedText }
+              ]
+            }),
+            signal: controller.signal
+          });
+
+          if (!res.ok) throw new Error(`API 错误 (${res.status})`);
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const dataStr = trimmed.slice(5).trim();
+              if (dataStr === '[DONE]') continue;
+              try {
+                const json = JSON.parse(dataStr);
+                const delta = json.choices?.[0]?.delta?.content;
+                if (delta) {
+                  p.zh += delta;
+                  const zhEl = document.getElementById(`zh-${p.id}`);
+                  if (zhEl) {
+                    zhEl.innerHTML = FormulaProtector.restoreToHTML(p.zh, p.formulas, escapeHTML) + '<span class="streaming-cursor"></span>';
+                  }
+                }
+              } catch (e) {}
+            }
+          }
+          p.status = 'done';
+        } catch (err) {
+          if (err.name === 'AbortError') {
+            p.status = p.zh ? 'done' : 'idle';
+          } else {
+            p.status = 'error';
+            p.zh = `翻译失败：${err.message}`;
+            showToast(`段落 #${p.id + 1} 翻译失败：${err.message}`, 'error');
+          }
+        } finally {
+          state.abortControllers.delete(p.id);
+          updateSingleCard(p);
+          updateProgressUI();
+        }
+      }
+
+      async function simulateStream(p, fullText) {
+        const controller = new AbortController();
+        state.abortControllers.set(p.id, controller);
+        // 按占位符整体切分，避免流式演示时把 ⟪M0⟫ 拆成半截闪烁
+        const tokens = fullText.match(/⟪M\d+⟫|./gu) || [];
+        for (const tk of tokens) {
+          if (controller.signal.aborted) {
+            p.status = 'idle';
+            updateSingleCard(p);
+            return;
+          }
+          p.zh += tk;
+          const zhEl = document.getElementById(`zh-${p.id}`);
+          if (zhEl) {
+            zhEl.innerHTML = FormulaProtector.restoreToHTML(p.zh, p.formulas, escapeHTML) + '<span class="streaming-cursor"></span>';
+          }
+          await new Promise((r) => setTimeout(r, 22));
+        }
+        p.status = 'done';
+        state.abortControllers.delete(p.id);
+        updateSingleCard(p);
+        updateProgressUI();
+      }
+
+      async function startTranslationQueue() {
+        if (state.translating) return;
+        const queue = state.paragraphs.filter((p) => p.type === 'text' && p.status !== 'done');
+        if (!queue.length) {
+          showToast('所有普通文本段落已翻译完成（公式块已自动跳过）', 'success');
+          return;
+        }
+        if (!state.config.apiKey.trim()) {
+          showToast('未填写 API Key，已开启流式演示模式', 'info');
+        }
+
+        state.translating = true;
+        state.paused = false;
+        updateProgressUI();
+
+        const CONCURRENCY = 2;
+        let idx = 0;
+
+        async function worker() {
+          while (idx < queue.length && state.translating) {
+            while (state.paused && state.translating) {
+              await new Promise((r) => setTimeout(r, 200));
+            }
+            if (!state.translating) break;
+            const current = queue[idx++];
+            if (current) await translateParagraph(current);
+          }
+        }
+
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker()));
+        state.translating = false;
+        state.paused = false;
+        updateProgressUI();
+        showToast('翻译完成，所有数学公式均已原样保留', 'success');
+      }
+
+      function stopTranslationQueue() {
+        state.translating = false;
+        state.paused = false;
+        for (const ctrl of state.abortControllers.values()) ctrl.abort();
+        state.abortControllers.clear();
+        updateProgressUI();
+        showToast('已停止翻译', 'info');
+      }
+
+      // 12. 原版面译文 PDF 渲染引擎（严格跳过 type === 'formula' 块与图表区域）
+      async function renderTranslatedPageCanvas(pageNum, scale = 2.0) {
+        const page = await state.pdfDoc.getPage(pageNum);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+        // 先绘制原始 PDF 页面（完整保留所有矢量公式、表格与示意图）
+        await page.render({ canvasContext: ctx, viewport }).promise;
+
+        // 仅遮罩并回填本页 type === 'text' 且已翻译完成的段落
+        const pageParas = state.paragraphs.filter(
+          (p) => p.page === pageNum && p.type === 'text' && p.zh && p.status === 'done'
+        );
+
+        for (const p of pageParas) {
+          const plainZh = FormulaProtector.restoreToPlain(p.zh, p.formulas);
+          const bx = Math.max(0, p.box.x * scale - 2);
+          const by = Math.max(0, p.box.y * scale - 2);
+          const bw = p.box.w * scale + 4;
+          const bh = p.box.h * scale + 4;
+
+          let bgColor = '#ffffff';
+          try {
+            const sx = Math.max(0, Math.floor(bx) - 1);
+            const sy = Math.max(0, Math.floor(by) - 1);
+            const px = ctx.getImageData(sx, sy, 1, 1).data;
+            if (px[3] > 200 && px[0] > 220 && px[1] > 220 && px[2] > 220) {
+              bgColor = `rgb(${px[0]},${px[1]},${px[2]})`;
+            }
+          } catch (e) {}
+
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(bx, by, bw, bh);
+
+          ctx.fillStyle = '#0f172a';
+          ctx.textBaseline = 'top';
+          const fontWeight = p.isTitle ? 'bold' : 'normal';
+          let fontSize = Math.max(11, p.fontSize * scale * 0.94);
+          let wrappedLines = [];
+
+          while (fontSize >= 10) {
+            ctx.font = `${fontWeight} ${fontSize}px "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+            wrappedLines = wrapCJKText(ctx, plainZh, bw - 2);
+            if (wrappedLines.length * (fontSize * 1.26) <= bh + 8 || fontSize <= 10.5) break;
+            fontSize -= 1;
+          }
+
+          const lineHeight = fontSize * 1.26;
+          wrappedLines.forEach((line, i) => {
+            const drawY = by + 1 + i * lineHeight;
+            if (drawY + fontSize <= by + bh + 10) {
+              ctx.fillText(line, bx + 1, drawY);
+            }
+          });
+        }
+
+        return { canvas, width: viewport.width / scale, height: viewport.height / scale };
+      }
+
+      function wrapCJKText(ctx, text, maxWidth) {
+        const lines = [];
+        let current = '';
+        for (const ch of Array.from(text)) {
+          if (ch === '\n') { lines.push(current); current = ''; continue; }
+          const test = current + ch;
+          if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+            lines.push(current);
+            current = ch;
+          } else {
+            current = test;
+          }
+        }
+        if (current) lines.push(current);
+        return lines;
+      }
+
+      async function openExportModal() {
+        els.exportModal.classList.remove('hidden');
+        state.exportMode = 'A';
+        updateExportModeUI();
+        if (!state.pdfDoc) return;
+
+        els.exportPreviewImg.classList.add('hidden');
+        els.exportPreviewSpinner.classList.remove('hidden');
+        els.exportPreviewStatus.textContent = '正在渲染第 1 页预览...';
+
+        try {
+          const { canvas } = await renderTranslatedPageCanvas(1, 1.5);
+          els.exportPreviewImg.src = canvas.toDataURL('image/jpeg', 0.9);
+          els.exportPreviewImg.classList.remove('hidden');
+          els.exportPreviewSpinner.classList.add('hidden');
+          els.exportPreviewStatus.textContent = '预览已就绪（公式与图表原样保留）';
+        } catch {
+          els.exportPreviewSpinner.classList.add('hidden');
+          els.exportPreviewStatus.textContent = '预览生成失败';
+        }
+      }
+
+      function updateExportModeUI() {
+        if (state.exportMode === 'A') {
+          els.exportModeA.className = 'text-left p-3.5 rounded-2xl border-2 border-indigo-500 bg-indigo-500/5 transition';
+          els.exportModeB.className = 'text-left p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-indigo-400 transition';
+          els.exportPreviewBox.classList.remove('hidden');
+          els.confirmExportBtn.textContent = '生成并下载原版面 PDF';
+        } else {
+          els.exportModeB.className = 'text-left p-3.5 rounded-2xl border-2 border-indigo-500 bg-indigo-500/5 transition';
+          els.exportModeA.className = 'text-left p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-indigo-400 transition';
+          els.exportPreviewBox.classList.add('hidden');
+          els.confirmExportBtn.textContent = '调用系统打印 / 存为双语 PDF';
+        }
+      }
+
+      async function executeExport() {
+        if (state.exportMode === 'B') {
+          els.exportModal.classList.add('hidden');
+          setTimeout(() => window.print(), 200);
+          return;
+        }
+        if (!state.pdfDoc) return;
+
+        const btn = els.confirmExportBtn;
+        btn.disabled = true;
+        btn.textContent = '正在合成多页高清 PDF...';
+
+        try {
+          const { jsPDF } = window.jspdf;
+          let outPdf = null;
+          for (let p = 1; p <= state.numPages; p++) {
+            btn.textContent = `正在合成第 ${p} / ${state.numPages} 页...`;
+            const { canvas, width, height } = await renderTranslatedPageCanvas(p, 2.0);
+            const imgData = canvas.toDataURL('image/jpeg', 0.92);
+            const orientation = width > height ? 'l' : 'p';
+            if (p === 1) outPdf = new jsPDF({ orientation, unit: 'pt', format: [width, height] });
+            else outPdf.addPage([width, height], orientation);
+            outPdf.addImage(imgData, 'JPEG', 0, 0, width, height);
+          }
+          const safeName = (state.paperTitle || 'paper').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+          outPdf.save(`${safeName}_中文原版面.pdf`);
+          showToast('原版面译文 PDF 已开始下载', 'success');
+          els.exportModal.classList.add('hidden');
+        } catch (err) {
+          showToast('导出失败：' + (err.message || '未知错误'), 'error');
+        } finally {
+          btn.disabled = false;
+          updateExportModeUI();
+        }
+      }
+
+      // 13. arXiv 代理拉取
+      async function fetchArxivPaper() {
+        const match = els.arxivInput.value.trim().match(/(\d{4}\.\d{4,5}(?:v\d+)?)/i);
+        if (!match) { showToast('请输入有效的 arXiv ID（如 1706.03762）', 'error'); return; }
+        const id = match[1];
+        const proxy = (state.config.arxivProxy || '').replace(/\/+$/, '');
+        if (!proxy) {
+          showToast('请先在设置中填写 CORS 代理地址', 'error');
+          openSettings();
+          return;
+        }
+        els.parseLoading.classList.remove('hidden');
+        els.parseLoadingText.textContent = `正在通过代理获取 arXiv:${id} ...`;
+        try {
+          const res = await fetch(`${proxy}/arxiv/${id}`);
+          if (!res.ok) throw new Error(`代理返回状态 ${res.status}`);
+          await parsePdfBytes(await res.arrayBuffer(), `arXiv_${id}`, false);
+        } catch (err) {
+          els.parseLoading.classList.add('hidden');
+          showToast('arXiv 获取失败：' + err.message, 'error');
+        }
+      }
+
+      // 14. 设置抽屉
+      function openSettings() {
+        els.cfgFormulaMode.value = state.config.formulaMode || 'strict';
+        els.cfgApiKey.value = state.config.apiKey;
+        els.cfgBaseUrl.value = state.config.baseUrl;
+        els.cfgModel.value = state.config.model;
+        els.cfgArxivProxy.value = state.config.arxivProxy;
+        els.cfgGlossary.value = state.config.glossary;
+        els.settingsDrawer.classList.remove('hidden');
+      }
+
+      function closeSettings() {
+        els.settingsDrawer.classList.add('hidden');
+      }
+
+      // 15. 事件绑定
+      function bindEvents() {
+        $('home-theme-btn').addEventListener('click', toggleTheme);
+        $('reader-theme-btn').addEventListener('click', toggleTheme);
+        $('home-settings-btn').addEventListener('click', openSettings);
+        $('reader-settings-btn').addEventListener('click', openSettings);
+        $('open-settings-from-arxiv').addEventListener('click', openSettings);
+        $('close-settings-btn').addEventListener('click', closeSettings);
+        $('settings-backdrop').addEventListener('click', closeSettings);
+
+        els.settingsForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          saveConfig({
+            formulaMode: els.cfgFormulaMode.value,
+            apiKey: els.cfgApiKey.value.trim(),
+            baseUrl: els.cfgBaseUrl.value.trim() || DEFAULT_CONFIG.baseUrl,
+            model: els.cfgModel.value,
+            arxivProxy: els.cfgArxivProxy.value.trim(),
+            glossary: els.cfgGlossary.value.trim()
+          });
+          closeSettings();
+          if (state.paragraphs.length) renderParagraphs();
+          showToast('配置与公式保护策略已保存', 'success');
+        });
+
+        els.tabPdf.addEventListener('click', () => {
+          els.tabPdf.className = 'py-2.5 text-sm font-semibold rounded-xl transition-all bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm';
+          els.tabArxiv.className = 'py-2.5 text-sm font-medium rounded-xl transition-all text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white';
+          els.panelPdf.classList.remove('hidden');
+          els.panelArxiv.classList.add('hidden');
+        });
+        els.tabArxiv.addEventListener('click', () => {
+          els.tabArxiv.className = 'py-2.5 text-sm font-semibold rounded-xl transition-all bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm';
+          els.tabPdf.className = 'py-2.5 text-sm font-medium rounded-xl transition-all text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white';
+          els.panelArxiv.classList.remove('hidden');
+          els.panelPdf.classList.add('hidden');
+        });
+
+        els.pdfFileInput.addEventListener('change', async (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          await parsePdfBytes(await file.arrayBuffer(), file.name.replace(/\.pdf$/i, ''), false);
+          e.target.value = '';
+        });
+
+        els.dropZone.addEventListener('dragover', (e) => { e.preventDefault(); els.dropZone.classList.add('border-teal-500'); });
+        els.dropZone.addEventListener('dragleave', () => els.dropZone.classList.remove('border-teal-500'));
+        els.dropZone.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          els.dropZone.classList.remove('border-teal-500');
+          const file = e.dataTransfer?.files?.[0];
+          if (file && file.name.toLowerCase().endsWith('.pdf')) {
+            await parsePdfBytes(await file.arrayBuffer(), file.name.replace(/\.pdf$/i, ''), false);
+          } else {
+            showToast('请拖入有效的 PDF 文件', 'error');
+          }
+        });
+
+        els.arxivFetchBtn.addEventListener('click', fetchArxivPaper);
+        els.arxivInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchArxivPaper(); });
+
+        els.demoPaperBtn.addEventListener('click', async () => {
+          const buf = await generateDemoPdfBytes();
+          await parsePdfBytes(buf, 'Attention Is All You Need (含公式示例)', true);
+        });
+
+        $('back-home-btn').addEventListener('click', () => {
+          stopTranslationQueue();
+          els.readerView.classList.add('hidden');
+          els.homeView.classList.remove('hidden');
+        });
+
+        document.querySelectorAll('.view-mode-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.viewMode = btn.dataset.viewMode;
+            document.querySelectorAll('.view-mode-btn').forEach((b) => {
+              const active = b.dataset.viewMode === state.viewMode;
+              b.className = `view-mode-btn px-2.5 py-1.5 rounded-lg transition ${active ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`;
+            });
+            renderParagraphs();
+          });
+        });
+
+        els.pagePills.addEventListener('click', (e) => {
+          const pill = e.target.closest('.page-pill');
+          if (!pill) return;
+          state.activePageFilter = pill.dataset.page;
+          renderPagePills();
+          renderParagraphs();
+        });
+
+        els.startTranslateBtn.addEventListener('click', startTranslationQueue);
+        els.pauseTranslateBtn.addEventListener('click', () => { state.paused = !state.paused; updateProgressUI(); });
+        els.stopTranslateBtn.addEventListener('click', stopTranslationQueue);
+
+        // 段落操作：手动锁定/解锁公式、单段重译、复制
+        els.paragraphsContainer.addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-action]');
+          if (!btn) return;
+          const id = parseInt(btn.dataset.id, 10);
+          const para = state.paragraphs.find((p) => p.id === id);
+          if (!para) return;
+
+          if (btn.dataset.action === 'copy') {
+            const plain = para.type === 'formula'
+              ? para.text
+              : (para.zh ? FormulaProtector.restoreToPlain(para.zh, para.formulas) : para.text);
+            copyToClipboard(plain);
+          } else if (btn.dataset.action === 'retranslate') {
+            translateParagraph(para);
+          } else if (btn.dataset.action === 'toggle-lock') {
+            if (para.type === 'formula') {
+              para.type = 'text';
+              para.status = para.zh ? 'done' : 'idle';
+              const { masked, formulas } = FormulaProtector.mask(para.text, state.config.formulaMode);
+              para.maskedText = masked;
+              para.formulas = formulas;
+              showToast('已解锁为普通段落，可参与翻译', 'info');
+            } else {
+              para.type = 'formula';
+              para.status = 'locked';
+              para.formulas = [];
+              showToast('已锁定为公式块，翻译与导出时将自动跳过', 'success');
+            }
+            updateSingleCard(para);
+            updateFormulaCounter();
+            updateProgressUI();
+          }
+        });
+
+        $('open-export-btn').addEventListener('click', openExportModal);
+        $('close-export-btn').addEventListener('click', () => els.exportModal.classList.add('hidden'));
+        $('export-backdrop').addEventListener('click', () => els.exportModal.classList.add('hidden'));
+        els.exportModeA.addEventListener('click', () => { state.exportMode = 'A'; updateExportModeUI(); });
+        els.exportModeB.addEventListener('click', () => { state.exportMode = 'B'; updateExportModeUI(); });
+        els.confirmExportBtn.addEventListener('click', executeExport);
+      }
+
+      updateApiStatusDot();
+      bindEvents();
+    })();
+  </script>
+</body>
+</html>
